@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Аналитика — КУБИК</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div style="max-width: 1400px; margin: 0 auto; padding: 20px;">
+        <!-- Шапка -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
+            <h1>📊 Аналитика магазина</h1>
+            <div>
+                <a href="/admin" style="color: var(--text-muted); text-decoration: none; margin-right: 20px; font-weight: 600;">← Журнал заказов</a>
+                <a href="/logout" style="color: #ef4444; text-decoration: none; font-weight: 600;">Выйти</a>
+            </div>
+        </div>
+
+        <!-- KPI-показатели (агрегаты SUM/COUNT/AVG/MIN/MAX) -->
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-label">Всего заказов</div>
+                <div class="kpi-value">{{ summary.total_orders }}</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Общая выручка</div>
+                <div class="kpi-value">{{ '{:,.0f}'.format(summary.total_revenue) }} ₽</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Средний чек</div>
+                <div class="kpi-value small">{{ '{:,.0f}'.format(summary.avg_check) }} ₽</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Минимальный заказ</div>
+                <div class="kpi-value small">{{ '{:,.0f}'.format(summary.min_check) }} ₽</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Максимальный заказ</div>
+                <div class="kpi-value small">{{ '{:,.0f}'.format(summary.max_check) }} ₽</div>
+            </div>
+        </div>
+
+        <!-- ТОП игр (GROUP BY + TOP N) -->
+        <h2 class="section-title">ТОП-5 игр по выручке</h2>
+        <div class="table-container" style="margin-bottom: 30px;">
+            <table>
+                <thead>
+                    <tr><th>Игра</th><th>Продано, шт.</th><th>Выручка</th></tr>
+                </thead>
+                <tbody>
+                    {% for row in top_games %}
+                    <tr>
+                        <td style="color: #fff; font-weight: 600;">{{ row.game }}</td>
+                        <td>{{ row.sold }}</td>
+                        <td style="color: #fbbf24; font-weight: 700;">{{ '{:,.0f}'.format(row.revenue) }} ₽</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Продажи по издателям (JOIN 3 таблиц + GROUP BY + HAVING) -->
+        <h2 class="section-title">Продажи по издателям</h2>
+        <div class="table-container" style="margin-bottom: 30px;">
+            <table>
+                <thead>
+                    <tr><th>Издатель</th><th>Позиций</th><th>Продано, шт.</th><th>Выручка</th><th></th></tr>
+                </thead>
+                <tbody>
+                    {% set max_pub = by_publisher|map(attribute='revenue')|max %}
+                    {% for row in by_publisher %}
+                    <tr>
+                        <td style="color: #fff; font-weight: 600;">{{ row.publisher }}</td>
+                        <td>{{ row.positions }}</td>
+                        <td>{{ row.sold }}</td>
+                        <td style="color: #34d399; font-weight: 700;">{{ '{:,.0f}'.format(row.revenue) }} ₽</td>
+                        <td style="width: 220px;"><div class="bar" style="width: {{ (row.revenue / max_pub * 100) if max_pub else 0 }}%;"></div></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Продажи по жанрам (GROUP BY) -->
+        <h2 class="section-title">Продажи по жанрам игр</h2>
+        <div class="table-container" style="margin-bottom: 30px;">
+            <table>
+                <thead>
+                    <tr><th>Жанр</th><th>Продано, шт.</th><th>Выручка</th></tr>
+                </thead>
+                <tbody>
+                    {% for row in by_genre %}
+                    <tr>
+                        <td style="color: #fff; font-weight: 600;">{{ row.genre }}</td>
+                        <td>{{ row.sold }}</td>
+                        <td style="color: #fbbf24; font-weight: 700;">{{ '{:,.0f}'.format(row.revenue) }} ₽</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- ТОП покупателей и способы оплаты -->
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 30px;">
+            <div>
+                <h2 class="section-title">ТОП покупателей (выше среднего чека)</h2>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr><th>Покупатель</th><th>Заказов</th><th>Сумма</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for row in top_buyers %}
+                            <tr>
+                                <td style="color: #fff; font-weight: 600;">{{ row.buyer }}</td>
+                                <td>{{ row.orders }}</td>
+                                <td style="color: #fbbf24; font-weight: 700;">{{ '{:,.0f}'.format(row.total) }} ₽</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div>
+                <h2 class="section-title">Способы оплаты</h2>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr><th>Способ</th><th>Заказов</th><th>Сумма</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for row in payments %}
+                            <tr>
+                                <td style="color: #fff; font-weight: 600;">{{ row.method }}</td>
+                                <td>{{ row.count }}</td>
+                                <td style="color: #34d399; font-weight: 700;">{{ '{:,.0f}'.format(row.total) }} ₽</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Складская аналитика -->
+        <div class="kpi-grid" style="margin-top: 30px;">
+            <div class="kpi-card">
+                <div class="kpi-label">Среднее позиций в заказе</div>
+                <div class="kpi-value small">{{ '{:.2f}'.format(avg_items) }}</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Стоимость остатков на складе</div>
+                <div class="kpi-value small">{{ '{:,.0f}'.format(stock_value) }} ₽</div>
+            </div>
+        </div>
+
+        <h2 class="section-title">Игры с низким остатком (&lt; 15 шт.)</h2>
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr><th>Игра</th><th>Издатель</th><th>Жанр</th><th>Остаток</th></tr>
+                </thead>
+                <tbody>
+                    {% for row in low_stock %}
+                    <tr>
+                        <td style="color: #fff; font-weight: 600;">{{ row.name }}</td>
+                        <td>{{ row.publisher }}</td>
+                        <td>{{ row.genre }}</td>
+                        <td style="color: #f87171; font-weight: 700;">{{ row.stock }} шт.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</body>
+</html>
