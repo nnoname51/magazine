@@ -28,6 +28,7 @@
 """
 import os
 import pyodbc
+from werkzeug.security import generate_password_hash, check_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "НастольныеИгры.mdb")
@@ -205,20 +206,41 @@ def get_buyer_orders(buyer_id):
 # ---------------------------------------------------------------------------
 
 def authenticate_buyer(email, password):
-    """Проверка учётных данных покупателя. Возвращает (код, ФИО) или None."""
-    row = _fetch("SELECT [КодПокупателя], [ФИО] FROM [Покупатель] "
-                 "WHERE [Почта] = ? AND [Пароль] = ?",
-                 (str(email), str(password)), one=True)
-    return (int(row[0]), str(row[1])) if row else None
+    """
+    Проверка учётных данных покупателя. Возвращает (код, ФИО) или None.
+
+    Пароль хранится как хеш (werkzeug, pbkdf2/scrypt + соль) — сравнение
+    через check_password_hash, а не в SQL.
+    """
+    row = _fetch("SELECT [КодПокупателя], [ФИО], [Пароль] FROM [Покупатель] "
+                 "WHERE [Почта] = ?", (str(email),), one=True)
+    if not row:
+        return None
+    if not check_password_hash(str(row[2] or ''), str(password)):
+        return None
+    return (int(row[0]), str(row[1]))
 
 
 def register_buyer(fio, email, password, phone, birthday):
-    """Добавить нового покупателя (INSERT с параметрами)."""
+    """
+    Добавить нового покупателя (INSERT с параметрами).
+
+    Пароль сохраняется как хеш; значения валидируются (аналог CHECK,
+    т.к. Access не поддерживает CHECK в SQL).
+    """
+    if not fio or not email or not password:
+        raise ValueError("ФИО, почта и пароль обязательны")
+    email = str(email).strip()
+    if '@' not in email:
+        raise ValueError("Некорректный адрес почты")
+
+    password_hash = generate_password_hash(str(password))
+
     conn = _connect()
     cur = conn.cursor()
     cur.execute("INSERT INTO [Покупатель] ([ФИО], [Почта], [Пароль], [Телефон], "
                 "[ДатаРождения]) VALUES (?, ?, ?, ?, ?)",
-                (str(fio), str(email), str(password), str(phone), birthday))
+                (str(fio), email, password_hash, str(phone), birthday))
     conn.commit()
     cur.close()
     conn.close()
@@ -230,25 +252,37 @@ def register_buyer(fio, email, password, phone, birthday):
 
 def create_order(buyer_id, game_id, quantity, pay_method):
     """
-    Создать заказ и его позицию в ОДНОЙ транзакции.
+    Создать заказ, позицию И уменьшить склад — всё в ОДНОЙ транзакции.
 
-    Порядок действий:
-      1) сумма считается в СУБД по цене игры: читаем [Цена] из [Игра]
-         по коду (клиенту доверять сумму нельзя);
-      2) INSERT в [Заказ];
-      3) получаем номер созданного заказа (MAX по покупателю);
-      4) INSERT в [ПозицияЗаказа] с суммой = цена игры × количество;
-      5) commit() — фиксируем ОБЕ вставки сразу. Если на любом шаге
-         произойдёт ошибка, транзакция не будет зафиксирована и в базе
-         не останется «заказа без позиций».
+    Порядок:
+      1) читаем цену и остаток игры из [Игра] (клиенту доверять нельзя);
+      2) валидация (аналог CHECK, т.к. Access не поддерживает CHECK в SQL):
+         цена > 0, количество > 0, остаток достаточен;
+      3) INSERT в [Заказ];
+      4) номер заказа (MAX по покупателю);
+      5) INSERT в [ПозицияЗаказа] (цена позиции = цена × количество);
+      6) UPDATE [Игра] — списание проданного количества (отдельным курсором:
+         после SELECT на исходном курсоре Access не применяет UPDATE);
+      7) commit(); при ошибке — rollback.
     """
-    price_row = _fetch("SELECT [Цена] FROM [Игра] WHERE [КодИгры] = ?",
-                       (int(game_id),), one=True)
-    if not price_row or price_row[0] is None:
-        return None
+    game = _fetch("SELECT [Цена], [Остаток] FROM [Игра] WHERE [КодИгры] = ?",
+                  (int(game_id),), one=True)
+    if not game or game[0] is None:
+        raise ValueError("Игра не найдена")
 
-    unit_price = float(price_row[0])
-    total_sum = unit_price * int(quantity)
+    unit_price = float(game[0])
+    stock = int(game[1] or 0)
+    quantity = int(quantity)
+
+    # --- Валидация (аналог CHECK: Цена>0, Остаток>=0, Количество>0) ---
+    if unit_price <= 0:
+        raise ValueError("Некорректная цена игры")
+    if quantity <= 0:
+        raise ValueError("Количество должно быть больше нуля")
+    if quantity > stock:
+        raise ValueError("Недостаточно игр на складе (доступно: %d)" % stock)
+
+    total_sum = unit_price * quantity
 
     conn = _connect()
     try:
@@ -270,9 +304,15 @@ def create_order(buyer_id, game_id, quantity, pay_method):
             INSERT INTO [ПозицияЗаказа]
             ([НомерЗаказа], [КодИгры], [Количество], [ЦенаПозиции])
             VALUES (?, ?, ?, ?)
-        """, (order_id, int(game_id), int(quantity), total_sum))
+        """, (order_id, int(game_id), quantity, total_sum))
 
-        # 4) Фиксируем обе вставки одной транзакцией
+        # 4) Движение склада: списание проданного количества (отдельный курсор)
+        cur2 = conn.cursor()
+        cur2.execute("UPDATE [Игра] SET [Остаток] = [Остаток] - ? WHERE [КодИгры] = ?",
+                     (quantity, int(game_id)))
+        cur2.close()
+
+        # 5) Фиксируем все операции одной транзакцией
         conn.commit()
         return order_id
     except Exception:
@@ -457,3 +497,66 @@ def analytics_stock_value():
     """
     row = _fetch("SELECT SUM([Цена] * [Остаток]) FROM [Игра]", one=True)
     return float(row[0] or 0) if row else 0.0
+
+
+def get_schema_version():
+    """
+    Версия схемы из служебной таблицы _SchemaInfo — «паспорт» базы,
+    основа для будущих миграций.
+    """
+    try:
+        row = _fetch("SELECT TOP 1 [Версия], [ДатаСоздания] FROM [_SchemaInfo]", one=True)
+        if row:
+            return {"version": str(row[0]), "created": str(row[1])}
+    except Exception:
+        pass
+    return {"version": "не задана", "created": ""}
+
+
+def cancel_order(order_id):
+    """
+    Отменить заказ: вернуть проданные позиции на склад (UPDATE) и удалить заказ.
+
+    Всё — в одной транзакции. Позиции перебираем в Python и обновляем склад
+    отдельным курсором (Access не применяет UPDATE на курсоре после SELECT).
+    """
+    conn = _connect()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT [КодИгры], [Количество] FROM [ПозицияЗаказа] "
+                    "WHERE [НомерЗаказа] = ?", (int(order_id),))
+        items = cur.fetchall()
+        cur2 = conn.cursor()
+        for code, qty in items:
+            cur2.execute("UPDATE [Игра] SET [Остаток] = [Остаток] + ? "
+                         "WHERE [КодИгры] = ?", (int(qty or 0), int(code)))
+        cur2.close()
+        cur.execute("DELETE FROM [ПозицияЗаказа] WHERE [НомерЗаказа] = ?", (int(order_id),))
+        cur.execute("DELETE FROM [Заказ] WHERE [НомерЗаказа] = ?", (int(order_id),))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def analytics_stock_movement():
+    """
+    Движение склада: сколько каждой игры продано (по позициям заказов).
+
+    GROUP BY по игре из [ПозицияЗаказа] — реальное движение, а не
+    статичный остаток.
+    """
+    sql = """
+        SELECT i.[Название], i.[Остаток] AS [ОстатокСейчас],
+               SUM(p.[Количество]) AS [Продано],
+               SUM(p.[ЦенаПозиции]) AS [Выручка]
+        FROM [Игра] i
+        INNER JOIN [ПозицияЗаказа] p ON i.[КодИгры] = p.[КодИгры]
+        GROUP BY i.[Название], i.[Остаток]
+        ORDER BY SUM(p.[Количество]) DESC
+    """
+    rows = _fetch(sql)
+    return [{"name": str(r[0]), "stock": int(r[1] or 0), "sold": int(r[2] or 0),
+             "revenue": float(r[3] or 0)} for r in rows]
