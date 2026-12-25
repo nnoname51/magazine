@@ -1,0 +1,69 @@
+СНИМОК СХЕМЫ БАЗЫ ДАННЫХ
+============================================================
+
+Таблица: _SchemaInfo
+   - Версия                   VARCHAR      null=Y
+   - ДатаСоздания             DATETIME     null=Y
+   строк: 1
+
+Таблица: Заказ
+   - НомерЗаказа              COUNTER      null=N
+   - КодПокупателя            INTEGER      null=Y
+   - ДатаЗаказа               DATETIME     null=Y
+   - СпособОплаты             VARCHAR      null=Y
+   - СуммаЗаказа              CURRENCY     null=Y
+   - СтатусЗаказа             VARCHAR      null=Y
+   UNIQUE   Index_E96DC90A_718E_40C2 (НомерЗаказа)
+   index    fk_Заказ_1             (КодПокупателя)
+   index    ix_order_buyer         (КодПокупателя)
+   index    ix_order_date          (ДатаЗаказа)
+   строк: 8
+
+Таблица: Игра
+   - КодИгры                  COUNTER      null=N
+   - КодИздателя              INTEGER      null=Y
+   - Название                 VARCHAR      null=Y
+   - Жанр                     VARCHAR      null=Y
+   - Возраст                  VARCHAR      null=Y
+   - МинИгроков               INTEGER      null=Y
+   - МаксИгроков              INTEGER      null=Y
+   - Цена                     CURRENCY     null=Y
+   - Остаток                  INTEGER      null=Y
+   UNIQUE   Index_D9354484_7812_4060 (КодИгры)
+   index    fk_Игра_1              (КодИздателя)
+   index    ix_igra_izdatel        (КодИздателя)
+   index    ix_igra_zhanr          (Жанр)
+   строк: 12
+
+Таблица: Издатель
+   - КодИздателя              COUNTER      null=N
+   - Название                 VARCHAR      null=Y
+   - Страна                   VARCHAR      null=Y
+   - Описание                 VARCHAR      null=Y
+   UNIQUE   Index_D684F316_B6CD_4EC7 (КодИздателя)
+   UNIQUE   uq_izdatel             (Название)
+   строк: 6
+
+Таблица: ПозицияЗаказа
+   - КодПозиции               COUNTER      null=N
+   - НомерЗаказа              INTEGER      null=Y
+   - КодИгры                  INTEGER      null=Y
+   - Количество               INTEGER      null=Y
+   - ЦенаПозиции              CURRENCY     null=Y
+   UNIQUE   Index_DCF92482_6576_49B2 (КодПозиции)
+   index    fk_ПозицияЗаказа_1     (НомерЗаказа)
+   index    fk_ПозицияЗаказа_2     (КодИгры)
+   index    ix_item_game           (КодИгры)
+   index    ix_item_order          (НомерЗаказа)
+   строк: 14
+
+Таблица: Покупатель
+   - КодПокупателя            COUNTER      null=N
+   - ФИО                      VARCHAR      null=Y
+   - Почта                    VARCHAR      null=Y
+   - Пароль                   VARCHAR      null=Y
+   - Телефон                  VARCHAR      null=Y
+   - ДатаРождения             DATETIME     null=Y
+   UNIQUE   Index_FFD74B8F_0DD5_4BDD (КодПокупателя)
+   UNIQUE   uq_pochta              (Почта)
+   строк: 8

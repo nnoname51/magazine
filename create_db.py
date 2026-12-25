@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from db_builder import (
-    build_database, write_schema_version, counter, text, integer, currency, datetime_,
+    build_database, write_schema_version, dump_schema, counter, text, integer, currency, datetime_,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +38,9 @@ TABLES = [
             datetime_("ДатаРождения"),
         ],
         "primary_key": "КодПокупателя",
+        "indexes": [
+            {"columns": ["Почта"], "unique": True, "name": "uq_pochta"},
+        ],
         "rows": [
             ("Тимофеев Демьян Маркович", "wizi-banike39@mail.ru", DEMO_PASSWORD_HASH,
              "+7 (912) 341-22-10", "1996-05-14 00:00:00"),
@@ -67,6 +70,9 @@ TABLES = [
             text("Описание"),
         ],
         "primary_key": "КодИздателя",
+        "indexes": [
+            {"columns": ["Название"], "unique": True, "name": "uq_izdatel"},
+        ],
         "rows": [
             ("Hobby World", "Россия", "Крупнейший российский издатель настольных игр"),
             ("GaGa Games", "Россия", "Локализации мировых хитов и свои игры"),
@@ -93,6 +99,10 @@ TABLES = [
         "primary_key": "КодИгры",
         "foreign_keys": [
             {"column": "КодИздателя", "ref_table": "Издатель", "ref_column": "КодИздателя"},
+        ],
+        "indexes": [
+            {"columns": ["КодИздателя"], "name": "ix_igra_izdatel"},
+            {"columns": ["Жанр"], "name": "ix_igra_zhanr"},
         ],
         "rows": [
             (1, "Манчкин", "Карточная", "10+", 3, 6, 1490.0, 40),
@@ -124,6 +134,10 @@ TABLES = [
         "foreign_keys": [
             {"column": "КодПокупателя", "ref_table": "Покупатель", "ref_column": "КодПокупателя"},
         ],
+        "indexes": [
+            {"columns": ["КодПокупателя"], "name": "ix_order_buyer"},
+            {"columns": ["ДатаЗаказа"], "name": "ix_order_date"},
+        ],
         "rows": [
             (1, "2026-05-10 00:00:00", "Карта", 5970.0, "Оплачен"),
             (2, "2026-05-12 00:00:00", "Наличные", 2490.0, "Оплачен"),
@@ -149,6 +163,10 @@ TABLES = [
         "foreign_keys": [
             {"column": "НомерЗаказа", "ref_table": "Заказ", "ref_column": "НомерЗаказа"},
             {"column": "КодИгры", "ref_table": "Игра", "ref_column": "КодИгры"},
+        ],
+        "indexes": [
+            {"columns": ["НомерЗаказа"], "name": "ix_item_order"},
+            {"columns": ["КодИгры"], "name": "ix_item_game"},
         ],
         "rows": [
             # Заказ 1 = 5970: игра1×2 (2980) + игра3×1 (2990)
@@ -181,4 +199,5 @@ TABLES = [
 if __name__ == "__main__":
     build_database(DB_PATH, TABLES)
     write_schema_version(DB_PATH)
+    dump_schema(DB_PATH, os.path.join(BASE_DIR, "schema_report.txt"))
     print("База создана:", DB_PATH)
