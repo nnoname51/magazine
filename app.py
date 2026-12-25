@@ -2,33 +2,27 @@
 """
 Веб-приложение магазина настольных игр «КУБИК».
 
-Реализует:
-  - регистрацию и авторизацию покупателей;
-  - оформление заказа с автоматическим расчётом суммы по цене игры;
-  - личный кабинет покупателя со списком его заказов И их составом;
-  - панель администратора со всеми заказами магазина;
-  - страницу аналитики с отчётами по данным СУБД.
-
-Вся работа с СУБД вынесена в модуль db.py (слой доступа к данным).
-Данные хранятся в СУБД Microsoft Access (файл НастольныеИгры.mdb).
+Витрина каталога, регистрация и вход покупателей, оформление заказа,
+личный кабинет, админка с журналом заказов и страница аналитики.
+SQL сюда не пишем — всё в db.py. База — Microsoft Access, файл НастольныеИгры.mdb.
 """
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for
 from datetime import datetime
 
 import db
+import config
 
 app = Flask(__name__)
-# Секретный ключ для подписи сессионных cookie (в учебном проекте условный)
-app.secret_key = "board_games_kubik_secret_123"
+# ключ сессии и доступ админа берём из окружения (.env), в коде секретов нет
+app.secret_key = config.SECRET_KEY
 
-# Логин и пароль администратора магазина (задаются условно, не в БД)
-ADMIN_EMAIL = "admin@kubik.ru"
-ADMIN_PASSWORD = "admin777"
+ADMIN_EMAIL = config.ADMIN_EMAIL
+ADMIN_PASSWORD = config.ADMIN_PASSWORD
 
 
 @app.route('/')
 def index():
-    """Главная страница: витрина каталога, форма заказа и личный кабинет."""
+    # витрина + кабинет: гостю сессию заводим сразу
     if 'user_role' not in session:
         session['user_role'] = 'guest'
         session['user_name'] = 'Гость'
@@ -36,8 +30,7 @@ def index():
     catalog = db.get_catalog()
     user_orders = []
 
-    # Для авторизованного покупателя подтягиваем только его заказы ВМЕСТЕ
-    # с составом (get_buyer_orders внутри вызывает get_order_items).
+    # покупателю подтягиваем его заказы вместе с составом
     if session.get('user_role') == 'buyer_auth':
         buyer_id = db.get_buyer_id_by_email(session.get('user_email', ''))
         if buyer_id is not None:
@@ -52,20 +45,19 @@ def index():
 
 @app.route('/api/login', methods=['POST'])
 def login_user():
-    """Авторизация покупателя или администратора."""
     try:
         data = request.json
         email = data.get('email', '').strip()
         password = data.get('password', '').strip()
 
-        # Сначала проверяем администратора (данные условные, вне БД)
+        # сначала админ, он не в базе
         if email == ADMIN_EMAIL and password == ADMIN_PASSWORD:
             session['user_role'] = 'admin'
             session['user_name'] = 'Администратор'
             session['user_email'] = email
             return jsonify({"status": "success", "role": "admin", "redirect": "/admin"}), 200
 
-        # Затем ищем покупателя в базе
+        # потом покупатель
         buyer = db.authenticate_buyer(email, password)
         if buyer:
             session['user_role'] = 'buyer_auth'
@@ -80,7 +72,6 @@ def login_user():
 
 @app.route('/admin')
 def admin_panel():
-    """Панель администратора: журнал заказов (доступ только роли admin)."""
     if session.get('user_role') != 'admin':
         return "<script>alert('Доступ заблокирован!'); window.location.href='/';</script>", 403
     return render_template("admin.html", rows=db.get_all_orders())
@@ -88,10 +79,7 @@ def admin_panel():
 
 @app.route('/analytics')
 def analytics_page():
-    """
-    Аналитическая страница: отчёты, построенные на SQL-запросах
-    (агрегаты, группировки, топ-N, подзапросы). Доступ только роли admin.
-    """
+    # отчёты только для админа
     if session.get('user_role') != 'admin':
         return "<script>alert('Доступ заблокирован!'); window.location.href='/';</script>", 403
     return render_template("analytics.html",
@@ -99,6 +87,7 @@ def analytics_page():
                            top_games=db.analytics_top_games(),
                            by_publisher=db.analytics_by_publisher(),
                            by_genre=db.analytics_by_genre(),
+                           by_age_rating=db.analytics_by_age_rating(),
                            top_buyers=db.analytics_top_buyers(),
                            payments=db.analytics_payment_methods(),
                            low_stock=db.analytics_low_stock(15),
@@ -108,14 +97,12 @@ def analytics_page():
 
 @app.route('/logout')
 def logout():
-    """Выход из аккаунта: очистка сессии."""
     session.clear()
     return redirect(url_for('index'))
 
 
 @app.route('/api/register', methods=['POST'])
 def register_buyer():
-    """Регистрация нового покупателя магазина."""
     try:
         data = request.json
         fio = data.get('fio')
@@ -138,12 +125,12 @@ def register_buyer():
 @app.route('/api/order', methods=['POST'])
 def add_order():
     """
-    Оформление заказа: создаётся запись в [Заказ] и связанная позиция
-    в [ПозицияЗаказа] (в одной транзакции). Сумма рассчитывается по цене
-    игры из СУБД, а не по данным, присланным клиентом.
+    Оформляем заказ: запись в [Заказ] и позиция в [ПозицияЗаказа] за одну
+    транзакцию. Сумму считает db.create_order по цене из базы, а не по тому,
+    что прислал клиент.
     """
     try:
-        # Заказ доступен только авторизованному покупателю
+        # заказывать может только вошедший покупатель
         if 'user_role' not in session or session.get('user_role') == 'guest':
             return jsonify({"status": "error", "message": "Необходимо войти в аккаунт!"}), 401
 
@@ -158,7 +145,6 @@ def add_order():
         if buyer_id is None:
             return jsonify({"status": "error", "message": "Пользователь не найден!"}), 404
 
-        # Сумма и позиция формируются внутри db.create_order по цене из СУБД
         order_id = db.create_order(buyer_id, game_id, quantity, data.get('payMethod'))
         if order_id is None:
             return jsonify({"status": "error", "message": "Игра не найдена!"}), 404

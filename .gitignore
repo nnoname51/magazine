@@ -5,15 +5,21 @@ __pycache__/
 .venv/
 venv/
 env/
+.pytest_cache/
 
 # Flask
 instance/
 .flaskenv
 
-# Локальные настройки и секреты
+# Секреты и конфигурация окружения
 .env
-.env.*
+.env.local
 !.env.example
+
+# Базы данных с данными (демо-данные не коммитим)
+*.mdb
+*.accdb
+*.laccdb
 
 # Редакторы / ОС
 .vscode/

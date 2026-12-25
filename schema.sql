@@ -2,7 +2,10 @@
 -- КУБИК — эталонная схема БД (PostgreSQL)
 --
 -- Проект работает на Microsoft Access (файл НастольныеИгры.mdb); эта схема
--- показывает ту же модель в продакшн-СУБД с CHECK, UNIQUE и индексами.
+-- показывает ту же модель в продакшн-СУБД с CHECK, UNIQUE, FK и индексами.
+-- В Access CHECK-ограничений нет — проверки «Цена>0», «Остаток>=0»,
+-- «Количество>0» и «МинИгроков<=МаксИгроков» реализованы в коде (db.py);
+-- здесь они выражены как CHECK-ограничения.
 --
 -- Версия схемы: 1.0.0
 -- ============================================================================
@@ -23,16 +26,23 @@ CREATE TABLE Издатель (
     Описание     VARCHAR(500)
 );
 
+-- Справочник возрастных рейтингов (6+/12+/16+/18+) — вместо текста «Возраст».
+CREATE TABLE ВозрастнойРейтинг (
+    КодРейтинга  SERIAL       PRIMARY KEY,
+    Название     VARCHAR(16)  NOT NULL UNIQUE,        -- 6+/12+/16+/18+
+    МинВозраст   INTEGER      NOT NULL CHECK (МинВозраст > 0)
+);
+
 CREATE TABLE Игра (
     КодИгры      SERIAL        PRIMARY KEY,
     КодИздателя  INTEGER       NOT NULL REFERENCES Издатель(КодИздателя),
     Название     VARCHAR(255)  NOT NULL,
     Жанр         VARCHAR(100),
-    Возраст      VARCHAR(16),
-    МинИгроков   INTEGER       CHECK (МинИгроков > 0),      -- CHECK
-    МаксИгроков  INTEGER       CHECK (МаксИгроков >= МинИгроков),
-    Цена         NUMERIC(12,2) NOT NULL CHECK (Цена > 0),    -- CHECK
-    Остаток      INTEGER       NOT NULL CHECK (Остаток >= 0) -- CHECK
+    КодРейтинга  INTEGER       NOT NULL REFERENCES ВозрастнойРейтинг(КодРейтинга),
+    МинИгроков   INTEGER       CHECK (МинИгроков > 0),             -- CHECK
+    МаксИгроков  INTEGER       CHECK (МаксИгроков >= МинИгроков),  -- CHECK (мин<=макс)
+    Цена         NUMERIC(12,2) NOT NULL CHECK (Цена > 0),          -- CHECK
+    Остаток      INTEGER       NOT NULL CHECK (Остаток >= 0)       -- CHECK
 );
 
 CREATE TABLE Заказ (
@@ -57,10 +67,11 @@ CREATE INDEX ix_order_date    ON Заказ(ДатаЗаказа);
 CREATE INDEX ix_item_order    ON ПозицияЗаказа(НомерЗаказа);
 CREATE INDEX ix_item_game     ON ПозицияЗаказа(КодИгры);
 CREATE INDEX ix_igra_izdatel  ON Игра(КодИздателя);
+CREATE INDEX ix_igra_rating   ON Игра(КодРейтинга);
 CREATE INDEX ix_igra_zhanr    ON Игра(Жанр);
 
 -- Что даёт эталон против Access-версии:
---   • CHECK (Цена>0, Остаток>=0, Количество>0, число игроков);
---   • UNIQUE (Почта, Название издателя);
+--   • CHECK (Цена>0, Остаток>=0, Количество>0, число игроков, мин<=макс);
+--   • UNIQUE (Почта, Название издателя, Название рейтинга) ограничением;
 --   • SERIAL/NUMERIC вместо COUNTER/CURRENCY; ON DELETE CASCADE;
 --   • серверные транзакции, права пользователей БД, репликация, бэкапы.
